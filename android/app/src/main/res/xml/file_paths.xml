@@ -1,1 +1,5 @@
-<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="updates" path="updates/"/><files-path name="updates_files" path="updates/"/></paths>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="updates" path="updates/" />
+    <files-path name="updates_files" path="updates/" />
+    <files-path name="hilva_attachments" path="hilva/attachments/" />
+</paths>

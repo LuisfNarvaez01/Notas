@@ -26,6 +26,8 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void BringToFront(HWND hwnd);
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -33,6 +35,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> native_channel_;
   NOTIFYICONDATA tray_{};
+  bool close_to_tray_ = true;
+  bool force_quit_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

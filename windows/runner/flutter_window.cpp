@@ -8,6 +8,19 @@
 FlutterWindow::FlutterWindow(const flutter::DartProject& project) : project_(project) {}
 FlutterWindow::~FlutterWindow() {}
 
+void FlutterWindow::BringToFront(HWND hwnd) {
+  ShowWindow(hwnd, SW_SHOW);
+  if (IsIconic(hwnd)) {
+    ShowWindow(hwnd, SW_RESTORE);
+  }
+  SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+  SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+  SetForegroundWindow(hwnd);
+  if (flutter_controller_ && flutter_controller_->view()) {
+    SetFocus(flutter_controller_->view()->GetNativeWindow());
+  }
+}
+
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) return false;
   RECT frame = GetClientArea();
@@ -17,8 +30,17 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   native_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(flutter_controller_->engine()->messenger(), "dev.hilva/native", &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() == "initialText") { result->Success(); }
-    else if (call.method_name() == "setAutoStart") {
+    if (call.method_name() == "initialText" || call.method_name() == "initialAction") {
+      result->Success();
+    } else if (call.method_name() == "setCloseToTray") {
+      const auto enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+      if (!enabled) { result->Error("ARGUMENT", "Expected boolean"); return; }
+      close_to_tray_ = *enabled;
+      result->Success();
+    } else if (call.method_name() == "hideToTray") {
+      ShowWindow(GetHandle(), SW_HIDE);
+      result->Success();
+    } else if (call.method_name() == "setAutoStart") {
       const auto enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
       if (!enabled) { result->Error("ARGUMENT", "Expected boolean"); return; }
       HKEY key;
@@ -46,6 +68,7 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
   return true;
 }
+
 void FlutterWindow::OnDestroy() {
   UnregisterHotKey(GetHandle(), 1);
   Shell_NotifyIcon(NIM_DELETE, &tray_);
@@ -53,18 +76,23 @@ void FlutterWindow::OnDestroy() {
   flutter_controller_.reset();
   Win32Window::OnDestroy();
 }
+
 LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
   if (flutter_controller_) {
     auto result = flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam, lparam);
     if (result) return *result;
   }
   if (message == WM_HOTKEY && wparam == 1) {
-    ShowWindow(hwnd, SW_RESTORE); SetForegroundWindow(hwnd);
-    native_channel_->InvokeMethod("capture", std::make_unique<flutter::EncodableValue>(""));
+    BringToFront(hwnd);
+    if (native_channel_) {
+      native_channel_->InvokeMethod("quickCapture", nullptr);
+    }
     return 0;
   }
   if (message == WM_APP + 1) {
-    if (lparam == WM_LBUTTONUP) { ShowWindow(hwnd, SW_RESTORE); SetForegroundWindow(hwnd); }
+    if (lparam == WM_LBUTTONUP) {
+      BringToFront(hwnd);
+    }
     if (lparam == WM_RBUTTONUP) {
       HMENU menu = CreatePopupMenu();
       AppendMenu(menu, MF_STRING, 1, L"Abrir Hilva");
@@ -73,13 +101,26 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
       POINT point; GetCursorPos(&point); SetForegroundWindow(hwnd);
       const int selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, nullptr);
       DestroyMenu(menu);
-      if (selected == 3) { DestroyWindow(hwnd); }
-      else if (selected != 0) { ShowWindow(hwnd, SW_RESTORE); SetForegroundWindow(hwnd);
-        if (selected == 2) native_channel_->InvokeMethod("capture", std::make_unique<flutter::EncodableValue>("")); }
+      if (selected == 3) {
+        force_quit_ = true;
+        DestroyWindow(hwnd);
+      } else if (selected != 0) {
+        BringToFront(hwnd);
+        if (selected == 2 && native_channel_) {
+          native_channel_->InvokeMethod("quickCapture", nullptr);
+        }
+      }
     }
     return 0;
   }
-  if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE) { ShowWindow(hwnd, SW_HIDE); return 0; }
+  if (message == WM_CLOSE && close_to_tray_ && !force_quit_) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+  if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
   if (message == WM_FONTCHANGE && flutter_controller_) flutter_controller_->engine()->ReloadSystemFonts();
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
 }

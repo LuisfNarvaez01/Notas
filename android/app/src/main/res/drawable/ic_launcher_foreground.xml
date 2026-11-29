@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left pillar -->
+    <path
+        android:pathData="M37,32 L37,76"
+        android:strokeWidth="7.5"
+        android:strokeColor="#F8FAFF"
+        android:strokeLineCap="round" />
+    <!-- Right pillar -->
+    <path
+        android:pathData="M71,32 L71,76"
+        android:strokeWidth="7.5"
+        android:strokeColor="#F8FAFF"
+        android:strokeLineCap="round" />
+    <!-- Connecting curved thread -->
+    <path
+        android:pathData="M37,63 C50,63 58,45 71,45"
+        android:strokeWidth="7.5"
+        android:strokeColor="#F8FAFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Accent node -->
+    <path
+        android:pathData="M71,45 m-4.8,0 a4.8,4.8 0 1,0 9.6,0 a4.8,4.8 0 1,0 -9.6,0"
+        android:fillColor="#7DD3FC" />
+</vector>

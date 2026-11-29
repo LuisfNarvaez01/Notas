@@ -66,16 +66,50 @@ class LanService extends ChangeNotifier {
         (b[0] == 169 && b[1] == 254);
   }
 
-  Future<String> pairingCode({String? host}) async {
-    await start();
+  Future<List<String>> availableHosts() async {
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
-    host ??= interfaces
-        .expand((i) => i.addresses)
-        .map((a) => a.address)
-        .where(localAddress)
-        .firstOrNull;
+    final candidates = <(int score, String ip)>[];
+    for (final iface in interfaces) {
+      final name = iface.name.toLowerCase();
+      final isVirtual = RegExp(
+        r'vethernet|wsl|docker|hyper-v|virtualbox|vbox|vmware|zerotier|tailscale|tun|tap|bridge|loopback',
+      ).hasMatch(name);
+      final isPhysical = RegExp(
+        r'wi-?fi|wlan|ethernet|eth\d|en\d',
+      ).hasMatch(name);
+      for (final addr in iface.addresses) {
+        final ip = addr.address;
+        if (!localAddress(ip) || ip.startsWith('127.')) continue;
+        int score;
+        if (isVirtual || ip.startsWith('169.254.')) {
+          score = 5;
+        } else if (isPhysical && ip.startsWith('192.168.')) {
+          score = 0;
+        } else if (ip.startsWith('192.168.')) {
+          score = 1;
+        } else if (isPhysical && ip.startsWith('10.')) {
+          score = 2;
+        } else if (ip.startsWith('10.')) {
+          score = 3;
+        } else {
+          score = 4;
+        }
+        candidates.add((score, ip));
+      }
+    }
+    candidates.sort((a, b) => a.$1.compareTo(b.$1));
+    final seen = <String>{};
+    return [
+      for (final c in candidates)
+        if (seen.add(c.$2)) c.$2,
+    ];
+  }
+
+  Future<String> pairingCode({String? host}) async {
+    await start();
+    host ??= (await availableHosts()).firstOrNull;
     if (host == null) throw StateError('Conéctate a una red Wi-Fi o Ethernet.');
     _invitation = random();
     _expires = DateTime.now().add(const Duration(minutes: 5));

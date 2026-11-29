@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hilva/data/store.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   test('version 1 notes receive persistent clocks without changing original', () async {
@@ -52,4 +54,46 @@ void main() {
       await dir.delete(recursive: true);
     },
   );
+
+  test('removeProject unassigns notes without deleting them', () async {
+    final dir = await Directory.systemTemp.createTemp('hilva-proj-del');
+    final s = await Store.open(directory: dir.path);
+    final proj = await s.save('project', {'title': 'TubeDeck', 'body': 'ctx'});
+    final note = await s.save('note', {
+      'title': 'Idea',
+      'body': 'Algo',
+      'projectId': proj.id,
+    });
+    await s.removeProject(proj.id);
+    expect(s.find(proj.id), isNull);
+    final updated = s.find(note.id)!;
+    expect(updated.projectId, isNull);
+    await s.close();
+    await dir.delete(recursive: true);
+  });
+
+  test('ingestPendingInboxQueue imports queued shares and clears queue files', () async {
+    final dir = await Directory.systemTemp.createTemp('hilva-queue');
+    final s = await Store.open(directory: dir.path);
+    final queueDir = Directory(p.join(dir.path, 'inbox_queue'));
+    await queueDir.create(recursive: true);
+    final qFile = File(p.join(queueDir.path, '1.json'));
+    await qFile.writeAsString(
+      jsonEncode({
+        'title': 'Video interesante',
+        'body': 'https://www.instagram.com/reel/abc/',
+        'projectId': '',
+        'isLink': true,
+        'url': 'https://www.instagram.com/reel/abc/',
+        'attachments': [],
+      }),
+    );
+    final count = await s.ingestPendingInboxQueue();
+    expect(count, 1);
+    expect(await qFile.exists(), isFalse);
+    expect(s.records.single.payload['isLink'], isTrue);
+    expect(s.records.single.projectId, isNull);
+    await s.close();
+    await dir.delete(recursive: true);
+  });
 }

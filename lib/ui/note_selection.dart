@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/store.dart';
+import 'theme.dart';
 
 /// Plain note text only. No IDs, dates, tags, JSON or attachment paths.
 String notesPlainText(Iterable<Entry> notes) => notes
@@ -28,16 +29,24 @@ class NoteSelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.hilva;
     final chosen = notes.where((n) => selected.contains(n.id)).toList();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: selecting ? c.primaryContainer.withValues(alpha: .45) : c.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: selecting ? c.primary : c.border),
+      ),
       child: Wrap(
         spacing: 8,
+        runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           TextButton.icon(
             onPressed: onToggleMode,
-            icon: Icon(selecting ? Icons.close : Icons.checklist),
+            icon: Icon(selecting ? Icons.close : Icons.checklist_rounded, size: 18),
             label: Text(selecting ? 'Cancelar' : 'Seleccionar'),
           ),
           if (selecting)
@@ -53,7 +62,7 @@ class NoteSelectionBar extends StatelessWidget {
             onPressed: (selecting ? chosen : notes).isEmpty
                 ? null
                 : () => onCopy(selecting ? chosen : notes),
-            icon: const Icon(Icons.copy_outlined, size: 18),
+            icon: const Icon(Icons.copy_outlined, size: 17),
             label: Text(
               selecting ? 'Copiar (${chosen.length})' : 'Copiar todas',
             ),

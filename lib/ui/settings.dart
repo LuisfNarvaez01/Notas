@@ -2,16 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../data/store.dart';
-import '../services/lan_service.dart';
 import '../services/ai_service.dart';
-import 'pairing.dart';
+import '../services/lan_service.dart';
 import '../services/native_service.dart';
 import '../services/update_service.dart';
+import 'pairing.dart';
+import 'theme.dart';
 
 class SettingsPanel extends StatefulWidget {
   final Store store;
@@ -41,7 +43,13 @@ class _SettingsPanelState extends State<SettingsPanel> {
       groqModel = TextEditingController(),
       geminiModel = TextEditingController();
   String provider = 'groq';
-  bool saving = false, loading = true, autoStart = false;
+  String appVersion = '1.2.0';
+  bool saving = false,
+      loading = true,
+      autoStart = false,
+      closeToTray = true,
+      showGroq = false,
+      showGemini = false;
   final Map<String, String> connectionStatus = {};
   String? updateFailure;
   final secure = const FlutterSecureStorage();
@@ -61,8 +69,18 @@ class _SettingsPanelState extends State<SettingsPanel> {
         AiService.defaultGeminiModel;
     provider = await widget.store.setting('provider') ?? 'groq';
     autoStart = await widget.store.setting('autoStart') == 'true';
+    final storedTray = await widget.store.setting('closeToTray');
+    closeToTray = storedTray == null ? true : storedTray == 'true';
     updateFailure = await UpdateService.lastWindowsFailure();
     if (mounted) setState(() => loading = false);
+    try {
+      final info = await PackageInfo.fromPlatform().timeout(
+        const Duration(milliseconds: 300),
+      );
+      if (mounted && info.version.isNotEmpty) {
+        setState(() => appVersion = info.version);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -178,8 +196,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
   Widget connectionActions(String name) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      const SizedBox(height: 8),
       Wrap(
         spacing: 8,
+        runSpacing: 8,
         children: [
           TextButton(
             onPressed: saving ? null : () => chooseModel(name),
@@ -284,20 +304,37 @@ class _SettingsPanelState extends State<SettingsPanel> {
     String name,
     TextEditingController c, {
     bool secret = false,
+    bool visible = false,
+    VoidCallback? onToggleVisible,
     String? hint,
   }) => Padding(
-    padding: const EdgeInsets.only(top: 14),
+    padding: const EdgeInsets.only(top: 12),
     child: TextField(
       controller: c,
-      obscureText: secret,
+      obscureText: secret && !visible,
       enableSuggestions: !secret,
       autocorrect: false,
       enabled: !saving,
-      decoration: InputDecoration(labelText: name, hintText: hint),
+      decoration: InputDecoration(
+        labelText: name,
+        hintText: hint,
+        suffixIcon: secret && onToggleVisible != null
+            ? IconButton(
+                tooltip: visible ? 'Ocultar clave' : 'Mostrar clave',
+                onPressed: onToggleVisible,
+                icon: Icon(
+                  visible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              )
+            : null,
+      ),
     ),
   );
+
   Widget heading(String title, String subtitle) => Padding(
-    padding: const EdgeInsets.only(top: 22, bottom: 6),
+    padding: const EdgeInsets.only(top: 22, bottom: 8),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -306,14 +343,36 @@ class _SettingsPanelState extends State<SettingsPanel> {
           style: Theme.of(context).textTheme.titleMedium
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
       ],
     ),
   );
+
+  Widget _keyStatusBadge(BuildContext context, String text) {
+    final c = context.hilva;
+    final configured = text.trim().isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: configured ? c.successContainer : c.surfaceAlt,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        configured ? 'Configurada' : 'Sin clave',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: configured ? c.success : c.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
+    final c = context.hilva;
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 40),
       children: [
@@ -349,31 +408,84 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   'Tu inteligencia artificial',
                   'Se usa únicamente cuando lo pides. Introduce tus propias claves gratuitas.',
                 ),
-                DropdownButtonFormField<String>(
-                  initialValue: provider,
-                  decoration: const InputDecoration(
-                    labelText: 'Proveedor preferido',
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: c.border),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'groq', child: Text('Groq')),
-                    DropdownMenuItem(value: 'gemini', child: Text('Gemini')),
-                  ],
-                  onChanged: (v) => setState(() => provider = v!),
-                ),
-                field('API key de Groq', groq, secret: true),
-                field('Modelo de Groq', groqModel),
-                connectionActions('groq'),
-                field('API key de Gemini', gemini, secret: true),
-                field('Modelo de Gemini', geminiModel),
-                connectionActions('gemini'),
-                const SizedBox(height: 10),
-                Text(
-                  'Los modelos y las cuotas dependen de tu cuenta. Si se agotan, puedes seguir guardando notas. El nivel gratuito de Gemini puede usar contenido para mejorar sus productos.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                FilledButton(
-                  onPressed: saving ? null : save,
-                  child: const Text('Guardar configuración'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        initialValue: provider,
+                        decoration: const InputDecoration(
+                          labelText: 'Proveedor preferido',
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'groq', child: Text('Groq')),
+                          DropdownMenuItem(
+                            value: 'gemini',
+                            child: Text('Gemini'),
+                          ),
+                        ],
+                        onChanged: (v) => setState(() => provider = v!),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          const Text(
+                            'Groq',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 8),
+                          _keyStatusBadge(context, groq.text),
+                        ],
+                      ),
+                      field(
+                        'API key de Groq',
+                        groq,
+                        secret: true,
+                        visible: showGroq,
+                        onToggleVisible: () =>
+                            setState(() => showGroq = !showGroq),
+                      ),
+                      field('Modelo de Groq', groqModel),
+                      connectionActions('groq'),
+                      const Divider(height: 24),
+                      Row(
+                        children: [
+                          const Text(
+                            'Gemini',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 8),
+                          _keyStatusBadge(context, gemini.text),
+                        ],
+                      ),
+                      field(
+                        'API key de Gemini',
+                        gemini,
+                        secret: true,
+                        visible: showGemini,
+                        onToggleVisible: () =>
+                            setState(() => showGemini = !showGemini),
+                      ),
+                      field('Modelo de Gemini', geminiModel),
+                      connectionActions('gemini'),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Los modelos y las cuotas dependen de tu cuenta. Si se agotan, puedes seguir guardando notas.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: saving ? null : save,
+                        child: const Text('Guardar configuración'),
+                      ),
+                    ],
+                  ),
                 ),
                 PairingPanel(lan: widget.lan),
                 heading(
@@ -382,6 +494,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
                 Wrap(
                   spacing: 12,
+                  runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       onPressed: backup,
@@ -398,7 +511,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 if (Platform.isWindows) ...[
                   heading(
                     'En tu escritorio',
-                    'Ctrl + Shift + H abre la captura. Hilva puede permanecer en la bandeja del sistema.',
+                    'Ctrl + Shift + H abre la captura desde cualquier lugar. Hilva puede permanecer en la bandeja del sistema.',
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -416,16 +529,32 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       }
                     },
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Minimizar a la bandeja al cerrar'),
+                    subtitle: const Text(
+                      'Mantiene Ctrl + Shift + H y la sincronización activos.',
+                    ),
+                    value: closeToTray,
+                    onChanged: (v) async {
+                      await NativeService.setCloseToTray(v);
+                      await widget.store.setSetting('closeToTray', '$v');
+                      setState(() => closeToTray = v);
+                    },
+                  ),
                 ],
                 heading(
-                  'Hilva 1.1.1',
+                  'Hilva $appVersion',
                   'Ideas que toman forma. Actualizaciones desde GitHub Releases.',
                 ),
                 if (updateFailure != null) SelectableText(updateFailure!),
-                OutlinedButton.icon(
-                  onPressed: saving ? null : update,
-                  icon: const Icon(Icons.system_update_alt),
-                  label: const Text('Buscar actualizaciones'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: saving ? null : update,
+                    icon: const Icon(Icons.system_update_alt),
+                    label: const Text('Buscar actualizaciones'),
+                  ),
                 ),
               ],
             ),

@@ -2,10 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/lan_service.dart';
+import 'theme.dart';
 
 class PairingPanel extends StatefulWidget {
   final LanService lan;
@@ -16,8 +17,28 @@ class PairingPanel extends StatefulWidget {
 
 class _PairingPanelState extends State<PairingPanel> {
   final code = TextEditingController();
-  String? qr, error;
+  String? qr, error, selectedHost;
+  List<String> hosts = [];
   bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHosts();
+  }
+
+  Future<void> _loadHosts() async {
+    try {
+      final list = await widget.lan.availableHosts();
+      if (mounted && list.isNotEmpty) {
+        setState(() {
+          hosts = list;
+          selectedHost ??= list.first;
+        });
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     code.dispose();
@@ -34,7 +55,8 @@ class _PairingPanelState extends State<PairingPanel> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => error = 'No se pudo conectar. Comprueba que ambos equipos estén en la misma red y genera un nuevo QR.',
+          () => error =
+              'No se pudo conectar. Comprueba que ambos equipos estén en la misma red y genera un nuevo QR.',
         );
       }
     } finally {
@@ -54,106 +76,164 @@ class _PairingPanelState extends State<PairingPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.lan,
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 28),
-        Text(
-          'Tus dispositivos',
-          style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) {
+    final c = context.hilva;
+    return ListenableBuilder(
+      listenable: widget.lan,
+      builder: (context, _) => Container(
+        margin: const EdgeInsets.only(top: 24),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: c.border),
         ),
-        const SizedBox(height: 8),
-        const Text(
-          'Abre Hilva en ambos equipos y conéctalos a la misma red. Genera el QR en el PC y escanéalo desde el celular. Sin cuentas.',
-        ),
-        const SizedBox(height: 12),
-        Text(
-          widget.lan.status,
-          style: TextStyle(color: Theme.of(context).colorScheme.primary),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            OutlinedButton.icon(
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Tus dispositivos',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: widget.lan.paired
+                        ? c.successContainer
+                        : c.surfaceAlt,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    widget.lan.status,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: widget.lan.paired
+                          ? c.success
+                          : c.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Abre Hilva en ambos equipos y conéctalos a la misma red. Genera el QR en el PC y escanéalo desde el celular. Sin cuentas.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (hosts.length > 1) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: hosts.contains(selectedHost)
+                    ? selectedHost
+                    : hosts.first,
+                decoration: const InputDecoration(
+                  labelText: 'Interfaz de red local',
+                ),
+                items: hosts
+                    .map((ip) => DropdownMenuItem(value: ip, child: Text(ip)))
+                    .toList(),
+                onChanged: (v) => setState(() => selectedHost = v),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => action(() async {
+                          final value = await widget.lan.pairingCode(
+                            host: selectedHost,
+                          );
+                          if (mounted) setState(() => qr = value);
+                        }),
+                  icon: const Icon(Icons.qr_code),
+                  label: const Text('Mostrar QR'),
+                ),
+                if (Platform.isAndroid)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : scan,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Escanear QR'),
+                  ),
+                if (widget.lan.paired)
+                  OutlinedButton(
+                    onPressed: busy ? null : () => action(widget.lan.sync),
+                    child: const Text('Sincronizar ahora'),
+                  ),
+                if (widget.lan.paired)
+                  TextButton(
+                    onPressed: busy ? null : () => action(widget.lan.forget),
+                    child: const Text('Desvincular'),
+                  ),
+              ],
+            ),
+            if (qr != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.all(12),
+                child: QrImageView(
+                  data: qr!,
+                  size: 220,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Válido 5 minutos. El código permite vincular un dispositivo.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              TextButton.icon(
+                onPressed: () => Clipboard.setData(ClipboardData(text: qr!)),
+                icon: const Icon(Icons.copy, size: 17),
+                label: const Text('Copiar código'),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: code,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'O pega el código del otro equipo',
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
               onPressed: busy
                   ? null
-                  : () => action(() async {
-                      final value = await widget.lan.pairingCode();
-                      if (mounted) setState(() => qr = value);
-                    }),
-              icon: const Icon(Icons.qr_code),
-              label: const Text('Mostrar QR'),
+                  : () => action(() => widget.lan.pair(code.text.trim())),
+              child: const Text('Vincular con código'),
             ),
-            if (Platform.isAndroid)
-              OutlinedButton.icon(
-                onPressed: busy ? null : scan,
-                icon: const Icon(Icons.qr_code_scanner),
-                label: const Text('Escanear QR'),
+            if (busy) const LinearProgressIndicator(),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
-            if (widget.lan.paired)
-              OutlinedButton(
-                onPressed: busy ? null : () => action(widget.lan.sync),
-                child: const Text('Sincronizar ahora'),
-              ),
-            if (widget.lan.paired)
-              TextButton(
-                onPressed: busy ? null : () => action(widget.lan.forget),
-                child: const Text('Desvincular'),
-              ),
+            const SizedBox(height: 8),
+            Text(
+              'Sincronización automática cada 5 minutos con Hilva abierta; en Windows también desde la bandeja. Máximo 45 MB de adjuntos por intercambio.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ],
         ),
-        if (qr != null) ...[
-          const SizedBox(height: 16),
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(12),
-            child: QrImageView(
-              data: qr!,
-              size: 230,
-              backgroundColor: Colors.white,
-            ),
-          ),
-          const Text(
-            'Válido 5 minutos. El código permite vincular un dispositivo.',
-          ),
-          TextButton.icon(
-            onPressed: () => Clipboard.setData(ClipboardData(text: qr!)),
-            icon: const Icon(Icons.copy),
-            label: const Text('Copiar código'),
-          ),
-        ],
-        const SizedBox(height: 12),
-        TextField(
-          controller: code,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: 'O pega el código del otro equipo',
-          ),
-        ),
-        TextButton(
-          onPressed: busy
-              ? null
-              : () => action(() => widget.lan.pair(code.text.trim())),
-          child: const Text('Vincular con código'),
-        ),
-        if (busy) const LinearProgressIndicator(),
-        if (error != null)
-          Text(
-            error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        const SizedBox(height: 8),
-        Text(
-          'Sincronización automática cada 5 minutos con Hilva abierta; en Windows también desde la bandeja. Puedes usar Sincronizar ahora cuando quieras. Al volver a abrirla se sincroniza si ya pasaron 5 minutos. Si cambia la dirección de red, vuelve a vincular. Máximo 45 MB de adjuntos por intercambio.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class ScanPage extends StatefulWidget {

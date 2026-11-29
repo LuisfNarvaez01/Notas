@@ -126,7 +126,135 @@ class Store extends ChangeNotifier {
       'entries',
       orderBy: 'updated_at DESC',
     )).map(Entry.fromJson).toList();
+    await writeProjectsCache();
     notifyListeners();
+  }
+
+  Future<void> writeProjectsCache() async {
+    try {
+      final list = records
+          .where((e) => e.kind == 'project')
+          .map((e) => {'id': e.id, 'title': e.title})
+          .toList();
+      final file = File(p.join(directory, 'projects_cache.json'));
+      await file.writeAsString(jsonEncode(list), flush: true);
+    } catch (_) {}
+  }
+
+  Future<void> removeProject(String projectId) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((tx) async {
+      for (final e in records) {
+        if (e.kind == 'note' && e.projectId == projectId) {
+          final payload = {
+            ...e.payload,
+            'projectId': null,
+            '_lanClock': {
+              ..._clock(e),
+              deviceId: (_clock(e)[deviceId] ?? 0) + 1,
+            },
+          };
+          await tx.update(
+            'entries',
+            {
+              'payload': jsonEncode(payload),
+              'revision': e.revision + 1,
+              'updated_at': now,
+            },
+            where: 'id=?',
+            whereArgs: [e.id],
+          );
+        } else if (e.kind == 'project' && e.id == projectId) {
+          await tx.update(
+            'entries',
+            {
+              'deleted': 1,
+              'payload': jsonEncode({
+                ...e.payload,
+                '_lanClock': {
+                  ..._clock(e),
+                  deviceId: (_clock(e)[deviceId] ?? 0) + 1,
+                },
+              }),
+              'revision': e.revision + 1,
+              'updated_at': now,
+            },
+            where: 'id=?',
+            whereArgs: [projectId],
+          );
+        }
+      }
+    });
+    await reload();
+  }
+
+  Future<void> deleteUnreferencedAttachment(String path) async {
+    try {
+      final attachmentsDir = p.join(directory, 'attachments');
+      if (!p.isWithin(attachmentsDir, path)) return;
+      if (_all.any((e) => e.attachments.contains(path))) return;
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  Future<int> ingestPendingInboxQueue() async {
+    final queueDir = Directory(p.join(directory, 'inbox_queue'));
+    if (!await queueDir.exists()) return 0;
+    final files =
+        queueDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.json'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+    var count = 0;
+    for (final file in files) {
+      try {
+        final raw = jsonDecode(await file.readAsString());
+        if (raw is! Map) {
+          await file.delete();
+          continue;
+        }
+        final data = Map<String, dynamic>.from(raw);
+        final body = (data['body'] as String? ?? '').trim();
+        final rawAttachments = List<String>.from(data['attachments'] ?? []);
+        final savedAttachments = <String>[];
+        for (final src in rawAttachments) {
+          final srcFile = File(src);
+          if (await srcFile.exists()) {
+            savedAttachments.add(await addAttachment(src));
+            try {
+              await srcFile.delete();
+            } catch (_) {}
+          }
+        }
+        if (body.isNotEmpty || savedAttachments.isNotEmpty) {
+          final rawTitle = (data['title'] as String? ?? '').trim();
+          final title = rawTitle.isNotEmpty
+              ? rawTitle
+              : (body.isEmpty
+                    ? 'Nota de imagen'
+                    : body.split('\n').first);
+          final url = data['url'] as String?;
+          final projectId = data['projectId'] as String?;
+          await save('note', {
+            'title': title,
+            'body': body,
+            'original': body,
+            'projectId': projectId != null && projectId.isEmpty ? null : projectId,
+            'tags': <String>[],
+            'status': 'Capturada',
+            'attachments': savedAttachments,
+            'isLink': data['isLink'] == true || url != null,
+            'url': ?url,
+          });
+          count++;
+        }
+        await file.delete();
+      } catch (_) {}
+    }
+    return count;
   }
 
   Entry? find(String id) {
